@@ -298,29 +298,43 @@ object PdfUtils {
 
 private fun pdfPageCount(file: File): Int? = PdfUtils.pageCount(file)
 
-/** Heurística simple de calidad (mejora opcional). Solo advierte; el usuario decide repetir o confirmar. */
+/**
+ * Heurística simple de calidad (mejora opcional). Solo advierte; el usuario decide repetir o confirmar.
+ *
+ * Se analiza a 1024 px de ancho (a 256 px el desenfoque desaparece al reducir la imagen) y solo el
+ * 60 % central de la foto, para que el borde de la hoja contra la mesa no se cuente como nitidez.
+ */
 object QualityCheck {
+    private const val ANALYSIS_WIDTH = 1024
+    private const val CENTER_FRACTION = 0.6
+    const val DARK_THRESHOLD = 110.0      // brillo medio del centro (0–255); el papel bien iluminado supera ~150
+    const val BRIGHT_THRESHOLD = 245.0
+    const val BLUR_THRESHOLD = 40.0       // varianza del Laplaciano en el centro
+
     fun analyze(src: Bitmap): String? {
         if (src.width <= 2 || src.height <= 2) return null
-        val w = 256
-        val h = (src.height * w.toFloat() / src.width).toInt().coerceIn(3, 1024)
-        val small = Bitmap.createScaledBitmap(src, w, h, true)
-        val px = IntArray(w * h)
-        small.getPixels(px, 0, w, 0, 0, w, h)
-        if (small !== src) small.recycle()
+        val w = minOf(ANALYSIS_WIDTH, src.width)
+        val h = (src.height.toLong() * w / src.width).toInt().coerceAtLeast(3)
+        val scaled = if (w == src.width && h == src.height) src else Bitmap.createScaledBitmap(src, w, h, true)
 
-        val lum = DoubleArray(px.size) { i ->
+        val cw = (w * CENTER_FRACTION).toInt().coerceAtLeast(3)
+        val ch = (h * CENTER_FRACTION).toInt().coerceAtLeast(3)
+        val px = IntArray(cw * ch)
+        scaled.getPixels(px, 0, cw, (w - cw) / 2, (h - ch) / 2, cw, ch)
+        if (scaled !== src) scaled.recycle()
+
+        val lum = FloatArray(px.size) { i ->
             val c = px[i]
-            0.299 * ((c shr 16) and 0xFF) + 0.587 * ((c shr 8) and 0xFF) + 0.114 * (c and 0xFF)
+            (0.299f * ((c shr 16) and 0xFF) + 0.587f * ((c shr 8) and 0xFF) + 0.114f * (c and 0xFF))
         }
         val mean = lum.average()
         var sum = 0.0
         var sumSq = 0.0
         var n = 0
-        for (y in 1 until h - 1) {
-            for (x in 1 until w - 1) {
-                val i = y * w + x
-                val lap = lum[i - 1] + lum[i + 1] + lum[i - w] + lum[i + w] - 4 * lum[i]
+        for (y in 1 until ch - 1) {
+            for (x in 1 until cw - 1) {
+                val i = y * cw + x
+                val lap = (lum[i - 1] + lum[i + 1] + lum[i - cw] + lum[i + cw] - 4 * lum[i]).toDouble()
                 sum += lap
                 sumSq += lap * lap
                 n++
@@ -329,9 +343,9 @@ object QualityCheck {
         val variance = if (n > 0) sumSq / n - (sum / n) * (sum / n) else 0.0
 
         val warnings = buildList {
-            if (mean < 60) add("Imagen oscura")
-            if (mean > 245) add("Imagen sobreexpuesta")
-            if (variance < 40) add("Posible desenfoque")
+            if (mean < DARK_THRESHOLD) add("Imagen oscura")
+            if (mean > BRIGHT_THRESHOLD) add("Imagen sobreexpuesta")
+            if (variance < BLUR_THRESHOLD) add("Posible desenfoque")
         }
         return warnings.takeIf { it.isNotEmpty() }?.joinToString(" · ")
     }

@@ -151,6 +151,21 @@ class AttachmentStorageTest {
             ajedrez.setPixel(x, y, if ((x + y) % 2 == 0) Color.rgb(40, 40, 40) else Color.rgb(220, 220, 220))
         }
         assertNull("imagen nítida y bien expuesta", QualityCheck.analyze(ajedrez))
+
+        // Foto en penumbra: nítida pero con brillo medio ~95 (antes no se advertía por el límite de 60)
+        val penumbra = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888)
+        for (x in 0 until 256) for (y in 0 until 256) {
+            penumbra.setPixel(x, y, if ((x + y) % 2 == 0) Color.rgb(70, 70, 70) else Color.rgb(120, 120, 120))
+        }
+        assertEquals("Imagen oscura", QualityCheck.analyze(penumbra))
+
+        // Foto grande con detalle solo en los bordes (como la hoja contra la mesa) y centro liso:
+        // debe advertir desenfoque aunque los bordes tengan mucho contraste.
+        val bordes = Bitmap.createBitmap(2000, 2600, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(200, 200, 200)) }
+        for (x in 0 until 2000) for (y in 0 until 150) {
+            bordes.setPixel(x, y, if ((x / 3 + y / 3) % 2 == 0) Color.BLACK else Color.WHITE)
+        }
+        assertEquals("Posible desenfoque", QualityCheck.analyze(bordes))
     }
 
     @Test
